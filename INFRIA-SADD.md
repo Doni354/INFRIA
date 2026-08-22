@@ -1,9 +1,9 @@
 # INFRIA — System Architecture & Detailed Design (SADD)
 
 **Document ID:** INFRIA-SADD-001  
-**Version:** 0.2  
-**Status:** Baseline / Architecture Locked for MVP — Area 1–3 — Area 1–3  
-**Scope:** Area 1 — Arsitektur Data Flow & Golden Path; Area 2 — Spesifikasi API & Struktur Database; Area 3 — Web Console, Flutter SDK, Function Callback & MVP Acceptance Criteria  
+**Version:** 0.3  
+**Status:** Baseline / Architecture + Execution Plan — Area 1–4  
+**Scope:** Area 1 — Arsitektur Data Flow & Golden Path; Area 2 — Spesifikasi API & Struktur Database; Area 3 — Web Console, Flutter SDK, Function Callback & MVP Acceptance Criteria; Area 4 — Strategi Eksekusi, Timeline, Pembagian Tugas & Technical Decisions  
 **Produk:** INFRIA — AI Infrastructure for Mobile Applications  
 **Primary Mobile Target:** Flutter  
 **Web Console:** Next.js + Vercel  
@@ -13,6 +13,11 @@
 **LLM Strategy:** Bring Your Own Key (BYOK)
 
 ---
+
+
+> **Cara membaca dokumen ini:** SADD ini adalah dokumen engineering, bukan proposal PKM dan bukan dokumentasi tutorial. Baca bagian **0 → 1 → 24 → 42 → 44** terlebih dahulu untuk memahami produk, arsitektur, scope MVP, keputusan teknis, dan rencana eksekusi. Setelah itu gunakan Area 1–4 sebagai referensi implementasi.
+
+> **Status label:** `LOCKED` = keputusan baseline yang wajib diikuti; `RECOMMENDED` = rekomendasi teknis dari tim/lead yang masih dapat dibahas; `OPEN` = keputusan yang belum boleh diasumsikan saat coding; `DEFERRED` = sengaja ditunda dari MVP.
 
 ## 0. Purpose & Status of This Document
 
@@ -30,6 +35,62 @@ Dokumen ini secara khusus mengunci keputusan untuk:
 8. aturan dasar authorization, tenant isolation, secret handling, dan trust boundary.
 
 > **Status keputusan:** seluruh keputusan yang ditandai **LOCKED** dianggap sebagai baseline development. Perubahan setelah implementasi dimulai harus dicatat sebagai Architectural Decision Record (ADR) agar tidak menimbulkan implementasi yang berbeda antar anggota tim.
+
+---
+
+---
+
+# Document Map & Table of Contents
+
+> GitHub Notes: seluruh link di bawah menggunakan heading anchors Markdown agar dapat diklik dan langsung melompat ke bagian terkait.
+
+- [0. Purpose & Status](#0-purpose--status-of-this-document)
+- [Document Guide](#document-guide--cara-menggunakan-sadd)
+- [1. Product & Architectural Positioning](#1-product--architectural-positioning)
+- [2. High-Level System Architecture](#2-high-level-system-architecture)
+- [3–24. Area 1–2 — Data Flow, API & Firestore](#3-area-1--developer-experience-golden-path)
+- [Area 3 — Web Console, Flutter SDK, Function Callback & MVP Acceptance Criteria](#26-area-3--web-console-flutter-sdk-function-callback--mvp-acceptance-criteria)
+- [Area 3 Details — Web Console, SDK & Acceptance Criteria](#27-web-console--mvp-product-boundary)
+- [44. Area 4 — Execution Strategy & Team Responsibilities](#44-area-4--execution-strategy--team-responsibilities)
+  - [44.1 Execution Principles](#441-execution-principles)
+  - [44.2 12-Week Technical Timeline](#442-12-week-technical-timeline)
+  - [44.3 Workstreams](#443-workstreams)
+  - [44.4 RACI / Ownership](#444-raci--ownership)
+  - [44.5 Technical Decision Register](#445-technical-decision-register)
+  - [44.6 Decision Gates](#446-decision-gates)
+- [45. MVP Release Gate](#45-mvp-release-gate)
+- [46. SADD Guidance & Contribution Rules](#46-sadd-guidance--contribution-rules)
+- [47. Proposal Drafting Summary](#47-proposal-drafting-summary)
+- [48. Glossary](#48-glossary)
+- [49. References](#49-references)
+
+---
+
+# Document Guide — Cara Menggunakan SADD
+
+## Untuk Team Leader / Architect
+
+Baca terlebih dahulu **[1](#1-product--architectural-positioning)** untuk memahami positioning produk, kemudian **[2](#2-high-level-system-architecture)** untuk batas tiap komponen. Setelah itu cek **[42. Open Technical Decisions](#42-area-3--open-technical-decisions)** dan **[44.5 Technical Decision Register](#445-technical-decision-register)** sebelum memulai sprint baru.
+
+## Untuk Backend Developer
+
+Fokus utama: **Area 1–2**, terutama runtime protocol, Firestore hierarchy, API contract, tenant context, security rules, dan backend module architecture. Jangan mengubah contract hanya karena implementasi sementara terasa lebih mudah. Perubahan harus masuk ADR.
+
+## Untuk Flutter Developer
+
+Fokus utama: **[Flutter SDK Architecture](#29-flutter-sdk--mvp-architecture)**, **[Function Callback Protocol](#32-function-callback-protocol)**, dan **MVP Acceptance Criteria**. Public API SDK harus dianggap contract eksternal.
+
+## Untuk UI/UX Designer
+
+Fokus utama: **[Web Console MVP Product Boundary](#27-web-console--mvp-product-boundary)**. Desain harus mengikuti task flow developer, bukan membuat dashboard sebanyak mungkin. CTA utama selalu mengarah ke golden path: project → knowledge/function → integrate → test.
+
+## Untuk AI Evaluation
+
+Fokus utama: RAG reliability, retrieval threshold, benchmark dataset, function-call correctness, latency, dan failure cases. Jangan hanya menguji “jawaban terlihat bagus”; siapkan expected answer dan ground truth.
+
+## Untuk seluruh anggota
+
+Jika ada kalimat di dokumen yang tidak dimengerti, jangan langsung mengimplementasikan interpretasi sendiri. Tandai sebagai `OPEN`, ajukan pertanyaan, lalu ubah menjadi keputusan tertulis setelah disepakati.
 
 ---
 
@@ -2094,15 +2155,687 @@ Item berikut **belum dikunci** dan harus diputuskan sebelum implementasi detail 
 
 ---
 
-# 43. Technical References
+# 43. Transition to Area 4
 
-- Firebase Firestore data model: https://firebase.google.com/docs/firestore/data-model
-- Firestore vector search: https://firebase.google.com/docs/firestore/vector-search
-- Firebase HTTP functions: https://firebase.google.com/docs/functions/http-events
-- Firebase callable functions: https://firebase.google.com/docs/functions/callable
-- Firestore security rules and server access model: https://firebase.google.com/docs/firestore/security/rules-structure
-- Firebase Functions getting started / supported runtimes: https://firebase.google.com/docs/functions/get-started
+Area 1–3 telah mendefinisikan **apa yang dibangun** dan **bagaimana kontrak antar-komponen bekerja**. Area 4 mendefinisikan **bagaimana tim membangunnya dalam 12 minggu**, siapa yang bertanggung jawab, dan keputusan teknis mana yang masih perlu disepakati.
 
 ---
 
-**End of INFRIA-SADD-001 v0.2**
+# 44. Area 4 — Execution Strategy & Team Responsibilities
+
+Area 4 menerjemahkan baseline arsitektur menjadi rencana kerja yang dapat dilaksanakan dalam target **12 minggu / ±3 bulan**. Prinsip utama: jangan mengerjakan semua modul secara paralel. Tim harus bergerak berdasarkan dependency sehingga **contract dan golden path dibangun lebih dahulu, lalu diproductize, kemudian divalidasi**.
+
+## 44.1. Execution Principles
+
+### EP-01 — Contract First
+
+Runtime envelope, function-call schema, Firestore model, dan API route harus stabil sebelum UI dan workflow kompleks dikembangkan.
+
+### EP-02 — Golden Path First
+
+Urutan prioritas: **Project → Knowledge → RAG → SDK → Function Calling → Evaluation → Productization**.
+
+### EP-03 — Vertical Slice Before Feature Expansion
+
+Sebelum dashboard lengkap, tim harus mampu menjalankan satu vertical slice end-to-end:
+
+```text
+Console
+  ↓
+Project
+  ↓
+Knowledge
+  ↓
+Embedding
+  ↓
+Firestore Vector Search
+  ↓
+LLM
+  ↓
+Flutter SDK
+  ↓
+User Answer
+```
+
+Setelah slice ini stabil, baru Function Calling menjadi slice kedua.
+
+### EP-04 — Evidence Before Claims
+
+Semua klaim proposal seperti “mengurangi waktu integrasi”, “mengurangi hallucination”, atau “siap diimplementasikan” harus memiliki metode ukur dan evidence.
+
+### EP-05 — Freeze Scope
+
+Feature baru tidak boleh masuk MVP hanya karena menarik. Feature baru harus melewati decision gate dan menjawab: apakah feature tersebut meningkatkan acceptance criteria inti atau justru menambah risiko?
+
+---
+
+## 44.2. 12-Week Technical Timeline
+
+> Durasi ini adalah baseline. Tim boleh bergeser ±1 minggu, tetapi dependency wajib dipertahankan.
+
+| Minggu | Backend / Core | Flutter | UI/UX | AI Evaluation | Output Gate |
+|---|---|---|---|---|---|
+| 1 | Repo setup, architecture skeleton, API contract, Firestore emulator/index plan | Package skeleton + API model | User journey + IA | Dataset design + metric definition | Contract v0.1 |
+| 2 | Auth, tenant resolver, project CRUD | HTTP client + SDK config | Console wireframe Project | Baseline questions + ground truth | Project onboarding works |
+| 3 | Knowledge CRUD, chunking pipeline | Chat state skeleton | Knowledge CRUD high fidelity | Retrieval test harness | Knowledge lifecycle works |
+| 4 | Embedding + Firestore vector search | Runtime chat transport | Knowledge status/error states | Top-K + threshold tests | First RAG vertical slice |
+| 5 | n8n orchestration + LLM adapter | Message rendering | Chat integration states | RAG quality benchmark v1 | RAG end-to-end |
+| 6 | Grounded fallback + analytics | Error/retry/session handling | Analytics shell | Hallucination/fallback tests | RAG reliability gate |
+| 7 | Function registry + policy validation | Function registry + executor | Function CRUD | Function-call dataset | Function event round-trip |
+| 8 | Function-result API + idempotency | Local callbacks + result submit | Callback/error UX | Function correctness | Agent vertical slice |
+| 9 | BYOK + secret storage + rate limiting | Config hardening | SDK integration page | Security/negative tests | Security gate |
+| 10 | Tenant isolation tests, observability, cleanup | SDK API freeze | Design polish | Benchmark v2 | Productization gate |
+| 11 | Deployment, load smoke test, docs support | Example app + package docs | Final demo UX | Re-run benchmark + evidence | Release candidate |
+| 12 | Bugfix, ADR cleanup, release tagging | SDK release candidate | Presentation/demo assets | Final QA report | **MVP RELEASE** |
+
+### Dependency rule
+
+```mermaid
+gantt
+    title INFRIA 12-Week Critical Path
+    dateFormat  YYYY-MM-DD
+    axisFormat  %W
+    section Foundation
+    API + Data Contract        :a1, 2026-08-24, 2w
+    Auth + Tenant Isolation    :a2, after a1, 2w
+    section RAG
+    Knowledge + Embedding      :b1, after a2, 2w
+    RAG Orchestration          :b2, after b1, 1w
+    Evaluation v1              :b3, after b2, 1w
+    section Agent
+    Function Registry          :c1, after b3, 1w
+    Callback Round Trip        :c2, after c1, 1w
+    section Productization
+    Security + BYOK            :d1, after c2, 1w
+    Release Hardening          :d2, after d1, 2w
+```
+
+> Tanggal pada diagram adalah contoh visualisasi berdasarkan baseline 12 minggu dan harus disesuaikan dengan tanggal resmi tim. Dependency-lah yang mengikat, bukan tanggal absolut.
+
+---
+
+## 44.3. Workstreams
+
+### A. Backend / Core Engine — Lead: Team Leader + Backend
+
+**Phase 1: Foundation**
+
+- Firebase Functions v2 + Express skeleton.
+- `/v1/console/*` dan `/v1/runtime/*`.
+- Authentication dan API-key validation.
+- TenantContext.
+- Firestore repositories.
+- Validation schema.
+- Error envelope.
+
+**Phase 2: RAG**
+
+- Knowledge lifecycle.
+- Chunking.
+- Embedding adapter.
+- Firestore vector index/query.
+- Retrieval threshold.
+- Grounded prompt contract.
+
+**Phase 3: Orchestration**
+
+- n8n webhook contract.
+- LLM adapter.
+- RAG route.
+- Function-call route.
+- Function policy gate.
+
+**Phase 4: Hardening**
+
+- BYOK secret handling.
+- Rate limiting.
+- Idempotency.
+- Tenant isolation tests.
+- Observability.
+- Deployment and rollback.
+
+### B. Flutter SDK — Lead: Flutter Developer
+
+- Package skeleton and semantic versioning.
+- HTTP transport.
+- Runtime event parser.
+- Chat state machine.
+- `Infria` client.
+- `InfriaChat` widget.
+- Function registry.
+- Local callback executor.
+- Function result submission.
+- Error/retry states.
+- Example/demo app.
+- README + installation guide.
+
+Flutter package engineering should follow Flutter package conventions: package metadata via `pubspec.yaml`, `lib/` public API, tests, README, CHANGELOG, LICENSE, and API documentation. Flutter’s official documentation also supports using an example app to demonstrate a package. [Flutter package documentation](https://docs.flutter.dev/packages-and-plugins/developing-packages).
+
+### C. UI/UX — Lead: Designer
+
+Output yang dibutuhkan bukan hanya mockup visual, tetapi **design system + interaction specification**:
+
+1. Information architecture.
+2. Project onboarding.
+3. Knowledge lifecycle states.
+4. Function registry.
+5. AI configuration.
+6. SDK integration page.
+7. Analytics.
+8. Empty/loading/error states.
+9. Demo app visual system.
+10. Design tokens/components untuk handoff.
+
+Urutan desain:
+
+```text
+User journey
+  ↓
+Wireframe
+  ↓
+Interaction states
+  ↓
+High fidelity
+  ↓
+Component spec
+  ↓
+Developer handoff
+```
+
+### D. AI Evaluation — Lead: AI Evaluation Member
+
+Karena anggota masih beginner, tugas harus dibuat konkret dan reproducible:
+
+**Dataset**
+
+- 60 answerable questions.
+- 20 ambiguous questions.
+- 20 unanswerable questions.
+- Minimal 10 function-call scenarios.
+
+**Ground truth**
+
+Setiap pertanyaan memiliki:
+
+```text
+question
+expected route
+expected answer / facts
+expected function
+expected arguments
+acceptable fallback
+```
+
+**Metrics baseline**
+
+- Retrieval hit rate.
+- Grounded answer rate.
+- Unsupported-answer / hallucination rate.
+- Function-call accuracy.
+- Argument extraction accuracy.
+- End-to-end latency.
+
+Angka target akhir harus ditentukan setelah baseline pertama tersedia, bukan ditentukan secara arbitrer.
+
+### E. Documentation / Admin / Accounting
+
+Peran ini mengelola artefact non-code tetapi kritikal untuk PKM:
+
+- daftar kebutuhan;
+- changelog;
+- daftar keputusan/ADR;
+- evidence testing;
+- inventaris aset dan biaya;
+- dependency/licenses;
+- dokumentasi deployment;
+- screenshot/video evidence;
+- bahan proposal/laporan.
+
+---
+
+## 44.4. RACI / Ownership
+
+| Aktivitas | TL/BE | Flutter | UI/UX | AI Eval | Docs/Admin |
+|---|---|---|---|---|---|
+| Architecture | **A/R** | C | C | C | C |
+| API Contract | **A/R** | C | I | C | I |
+| Firestore Schema | **A/R** | I | I | C | I |
+| Web Console UI | C | I | **A/R** | I | I |
+| Flutter SDK | C | **A/R** | C | I | I |
+| RAG Pipeline | **A/R** | I | I | **R** | C |
+| Evaluation Dataset | C | I | I | **A/R** | C |
+| Test Evidence | A | R | R | **R** | **R** |
+| Technical Docs | A | R | R | R | **R** |
+| Proposal Evidence | C | C | C | C | **A/R** |
+| Release Decision | **A/R** | R | C | C | C |
+
+Legend: **A** = Accountable, **R** = Responsible, **C** = Consulted, **I** = Informed.
+
+---
+
+## 44.5. Technical Decision Register
+
+Bagian ini wajib diisi sebelum coding terhadap keputusan yang mempengaruhi banyak modul. Rekomendasi di bawah adalah **saran teknis**, bukan keputusan final otomatis.
+
+| Decision | Recommendation | Why | Trade-off / Alternative | Status | Decision Owner |
+|---|---|---|---|---|---|
+| Node runtime | **Node.js 22** | Runtime Firebase yang sedang didukung; menghindari Node 18 deprecated | Node 20 masih supported | RECOMMENDED | TL/BE |
+| API runtime | **HTTP JSON + `/v1`** | SDK/public API lebih portable dan versioned | Callable Functions lebih Firebase-native | LOCKED/REVIEW | TL/BE |
+| Vector store | **Firestore Vector Search** | Mengurangi service count dan cocok untuk MVP | External DB bisa lebih fleksibel pada skala besar | LOCKED for MVP | TL/BE |
+| Embedding provider | **Tentukan 1 provider** | Satu model membuat benchmark reproducible | Multi-provider menambah matrix test | OPEN | TL/BE + AI |
+| LLM provider | **1 reference provider** | Mengontrol scope demo | Multi-provider lebih menarik tetapi lebih kompleks | OPEN | TL/BE |
+| Runtime streaming | **Mulai single JSON; streaming setelah correctness** | Lebih mudah distabilkan | SSE/WebSocket memberi UX lebih baik | RECOMMENDED | TL/BE + Flutter |
+| Auth mobile | **Project public key + backend validation** | Simple untuk SDK demo; secret tetap server-side | OAuth/device identity lebih kuat tetapi lebih berat | RECOMMENDED | TL/BE |
+| App Check | **Aktifkan setelah core runtime stabil** | Tambahan abuse protection | Wajib sejak awal menambah setup | RECOMMENDED | TL/BE |
+| BYOK secret storage | **Secret Manager / encrypted secret store** | Firestore tidak ideal sebagai plaintext secret store | Encrypted Firestore field dapat menjadi fallback dengan threat model | OPEN | TL/BE |
+| Function idempotency | **requestId + server-side pending/processed state** | Prevent duplicate local action | Stateless callback lebih sederhana tapi retry risk | RECOMMENDED | TL/BE |
+| n8n placement | **Internal orchestration only** | Mobile tidak langsung exposed | Public n8n webhook lebih sederhana tetapi memperlebar attack surface | LOCKED | TL/BE |
+| Knowledge input | **Structured text first** | Fokus pada RAG correctness | PDF/OCR dapat ditambahkan setelah core stabil | LOCKED for MVP | Product |
+| Web auth | **Firebase Auth** | Native fit dengan Firebase backend | Auth.js/other IDP menambah moving parts | RECOMMENDED | TL/BE |
+
+### Recommendation highlight
+
+**Saya merekomendasikan tim mengunci empat item berikut lebih awal:**
+
+1. **Node.js 22.** Firebase saat ini mendukung Node.js 20 dan 22, sementara Node.js 18 deprecated. [Firebase runtime docs](https://firebase.google.com/docs/functions/manage-functions).
+2. **Firestore Vector Search untuk MVP.** Firestore mendukung penyimpanan vector, KNN search, dan vector indexes. [Firestore vector search](https://firebase.google.com/docs/firestore/vector-search).
+3. **Single JSON response lebih dahulu, streaming belakangan.** Untuk PKM, correctness dan demo determinism lebih penting daripada UX typing effect.
+4. **Satu reference LLM + satu embedding model selama benchmark.** Ini membuat perbandingan eksperimen valid dan mencegah tim membandingkan hasil dari model berbeda secara tidak adil.
+
+### Decision agenda untuk rapat tim
+
+Sebelum Week 2, tim disarankan menyelesaikan keputusan berikut dan mencatat hasilnya sebagai ADR atau perubahan status pada tabel keputusan:
+
+```text
+[ ] Node.js 22
+[ ] Firestore Vector Search untuk MVP
+[ ] Single JSON dahulu; streaming hanya jika core sudah stabil
+[ ] 1 LLM reference provider
+[ ] 1 embedding model + fixed dimension
+[ ] Secret storage untuk BYOK
+[ ] Public runtime authentication model
+[ ] n8n deployment + authentication
+[ ] Idempotency storage
+[ ] Rate-limit approach
+[ ] App Check requirement
+```
+
+**Rekomendasi saya:** jangan menunda keputusan yang memengaruhi public API atau data model setelah coding dimulai. Sebaliknya, keputusan yang hanya memengaruhi implementasi internal dapat tetap `OPEN` selama boundary contract tidak berubah.
+
+---
+
+## 44.6. Decision Gates
+
+### Gate 1 — Architecture Ready
+
+Masuk Week 2 hanya jika:
+
+- API envelope sudah ditulis.
+- Firestore path sudah ditulis.
+- TenantContext sudah didefinisikan.
+- SDK public API skeleton sudah disepakati.
+
+### Gate 2 — RAG Ready
+
+Masuk Week 7 hanya jika:
+
+- Knowledge dapat menjadi `ready`.
+- Vector retrieval berjalan.
+- Threshold/fallback bekerja.
+- Ada baseline evaluation dataset.
+
+### Gate 3 — Agent Ready
+
+Masuk productization hanya jika:
+
+- Function registry bekerja.
+- Function-call event valid.
+- Local callback bekerja.
+- Function result kembali ke orchestration.
+- Duplicate execution sudah memiliki protection.
+
+### Gate 4 — Release Candidate
+
+RC hanya boleh dibuat jika:
+
+- Tenant isolation pass.
+- Secret leak test pass.
+- External developer onboarding pass.
+- Demo golden path pass.
+- Evaluation report tersedia.
+
+---
+
+# 45. MVP Release Gate
+
+MVP release hanya boleh ditandai `RELEASE CANDIDATE` ketika seluruh domain berikut memenuhi status: 
+
+```text
+Architecture   ✅
+Backend         ✅
+Firestore       ✅
+RAG             ✅
+Function Call   ✅
+Flutter SDK     ✅
+Web Console     ✅
+Security        ✅
+Evaluation      ✅
+Documentation  ✅
+Demo            ✅
+```
+
+**Release blocker** adalah temuan yang menyebabkan:
+
+- cross-tenant data leak;
+- LLM/API secret exposure;
+- arbitrary function execution;
+- incorrect function-result association;
+- knowledge retrieval from wrong project;
+- SDK installation failure;
+- golden path tidak dapat direproduksi.
+
+---
+
+# 46. SADD Guidance & Contribution Rules
+
+## 46.1. Rule of Truth
+
+Jika code berbeda dengan SADD, tim harus menentukan mana yang benar **sebelum merge**, bukan membiarkan code dan dokumen divergen.
+
+## 46.2. ADR Rule
+
+Perubahan pada item `LOCKED` wajib membuat ADR baru dengan format:
+
+```text
+ADR-ID
+Title
+Context
+Decision
+Alternatives
+Consequences
+Date
+Owner
+Status
+```
+
+Contoh:
+
+```text
+ADR-011
+Title: Move Vector Store from Firestore to External Vector DB
+Context: Firestore retrieval no longer meets measured requirement X.
+Decision: ...
+Alternatives: ...
+Consequences: ...
+Status: Proposed / Accepted / Rejected
+```
+
+## 46.3. Feature Request Rule
+
+Feature baru harus menjawab minimal:
+
+1. Masalah apa yang diselesaikan?
+2. Acceptance criterion mana yang ditingkatkan?
+3. Apa dependency-nya?
+4. Apa risiko terhadap timeline?
+5. Apakah feature tersebut mandatory untuk PKM-KI MVP?
+
+Jika jawaban nomor 5 = tidak, default status adalah `DEFERRED`.
+
+## 46.4. Documentation Maintenance
+
+Setiap perubahan API/Firestore/protocol wajib memperbarui:
+
+- SADD;
+- schema/example;
+- acceptance criteria jika berubah;
+- SDK README jika public API berubah;
+- test evidence;
+- ADR jika locked decision berubah.
+
+## 46.5. Recommended GitHub Repository Structure
+
+```text
+/infria-sadd
+  README.md
+  SADD.md
+  /adr
+    ADR-001.md
+    ADR-002.md
+  /api
+    openapi.yaml
+  /schemas
+    runtime-envelope.json
+    function-call.json
+    function-result.json
+  /diagrams
+    architecture.md
+  /proposal
+    proposal-summary.md
+  /evidence
+    benchmarks/
+    screenshots/
+    test-reports/
+```
+
+**Saran:** SADD tetap menjadi dokumen konseptual utama, sedangkan schema API yang benar-benar dipakai code dipisahkan ke OpenAPI/JSON Schema agar dapat divalidasi otomatis.
+
+---
+
+# 47. Proposal Drafting Summary
+
+Bagian ini bukan pengganti proposal. Bagian ini merupakan **bahan baku yang dapat dipindahkan ke proposal PKM-KI** setelah disesuaikan dengan template resmi. Panduan PKM 2026 menyatakan PKM-KI menghasilkan **produk fungsional skala dilengkapi dokumen teknis**, sehingga narrative proposal harus menekankan product readiness, target pengguna, pengujian, dan potensi implementasi/hilirisasi. [Panduan PKM 2026](https://simbelmawa.kemdiktisaintek.go.id/portal/unduh/panduan-pkm-2026/).
+
+## 47.1. One-sentence product narrative
+
+> **INFRIA adalah platform AI Infrastructure for Mobile Applications yang menyediakan Flutter SDK dan cloud orchestration untuk mengintegrasikan Customer Service berbasis RAG dan dynamic function calling ke aplikasi mobile tanpa membangun pipeline AI dari nol.**
+
+## 47.2. Problem
+
+Developer aplikasi mobile yang ingin menyediakan layanan AI harus mengintegrasikan banyak komponen sekaligus: LLM API, knowledge retrieval, embedding/vector search, prompt/grounding, function calling, error handling, security, dan UI. Beban integrasi tersebut meningkatkan waktu dan kompleksitas implementasi.
+
+## 47.3. Solution
+
+INFRIA mengemas komponen tersebut menjadi tiga lapisan yang mudah digunakan:
+
+```text
+Web Console
+→ konfigurasi project, knowledge, function, persona
+
+Cloud AI Infrastructure
+→ tenant isolation, RAG, orchestration, LLM adapter
+
+Flutter SDK
+→ chat UI + runtime protocol + local function callback
+```
+
+## 47.4. Core innovation claim
+
+Klaim yang lebih aman untuk proposal bukan “AI tanpa hallucination”, melainkan:
+
+> **INFRIA menerapkan mekanisme retrieval threshold, grounded response, dan policy-controlled function execution untuk membatasi jawaban tidak terdukung serta mencegah eksekusi function secara arbitrer.**
+
+Klaim tersebut tetap harus dibuktikan melalui benchmark.
+
+## 47.5. Demonstrable innovation
+
+### Innovation A — Drop-in Mobile AI Integration
+
+Developer cukup menginstal package Flutter dan menghubungkan project credential untuk memperoleh reference AI interface.
+
+### Innovation B — Hybrid Knowledge + Action
+
+AI dapat membedakan pertanyaan knowledge/RAG dan kebutuhan action/function.
+
+### Innovation C — Secure Multi-tenancy
+
+Knowledge dan function setiap project diisolasi pada backend.
+
+### Innovation D — Client-side Function Callback
+
+Model dapat meminta aplikasi Flutter melakukan aksi lokal tanpa memberikan akses langsung kepada model terhadap device logic.
+
+### Innovation E — Measurable Reliability
+
+Produk menyediakan pengukuran retrieval, grounded answer, function correctness, latency, dan fallback behavior.
+
+## 47.6. Suggested evaluation design
+
+### Experiment 1 — Integration Efficiency
+
+Bandingkan developer integration manual vs menggunakan INFRIA.
+
+Measure:
+
+- integration time;
+- source code touched;
+- number of configuration steps;
+- integration failures.
+
+### Experiment 2 — RAG Reliability
+
+Dataset 100 questions:
+
+- 60 answerable;
+- 20 ambiguous;
+- 20 unanswerable.
+
+Measure:
+
+- retrieval hit rate;
+- grounded answer rate;
+- unsupported-answer rate;
+- fallback precision.
+
+### Experiment 3 — Agent Correctness
+
+Measure:
+
+- correct function selection;
+- argument extraction accuracy;
+- callback success;
+- duplicate execution rate.
+
+### Experiment 4 — Tenant Isolation
+
+Create at least two projects with intentionally different knowledge bases, then execute adversarial retrieval tests.
+
+Expected:
+
+```text
+Project A query → only A context
+Project B query → only B context
+Cross-project leakage → 0
+```
+
+> Angka “0” di atas adalah target correctness/security test, bukan hasil yang boleh ditulis sebelum pengujian benar-benar dilakukan.
+
+## 47.7. Suggested proposal narrative flow
+
+```text
+Problem
+  ↓
+Developer integration complexity
+  ↓
+Gap in existing development workflow
+  ↓
+INFRIA architecture
+  ↓
+RAG + Function Calling + SDK
+  ↓
+Prototype/Product implementation
+  ↓
+Experimental validation
+  ↓
+User/developer validation
+  ↓
+Production/hilhilisasi potential
+```
+
+## 47.8. PKM-KI alignment note
+
+Pada 2026, luaran wajib PKM-KI mencakup laporan kemajuan, laporan akhir, **produk fungsional skala dilengkapi dokumen teknis**, dan akun media sosial. Karena itu, SADD ini dapat menjadi salah satu fondasi untuk dokumen teknis produk, sementara proposal tetap harus menggunakan format resmi PKM 2026. [Pengumuman Pendanaan PKM 2026](https://simbelmawa.kemdiktisaintek.go.id/portal/pengumuman-pendanaan-program-kreativitas-mahasiswa-pkm-skema-pendanaan-tahun-2026/).
+
+---
+
+# 48. Glossary
+
+| Istilah | Arti dalam INFRIA |
+|---|---|
+| AI Infrastructure | Lapisan layanan yang menangani retrieval, orchestration, LLM access, dan runtime AI untuk aplikasi client |
+| RAG | Retrieval-Augmented Generation |
+| Function Calling | Mekanisme model menghasilkan structured request untuk menjalankan function |
+| Function Callback | Function lokal pada aplikasi Flutter yang dijalankan SDK setelah menerima event yang valid |
+| Tenant | Organization/project boundary yang memiliki data dan konfigurasi terisolasi |
+| Project | Unit deployment/configuration INFRIA yang terhubung ke satu aplikasi client |
+| Knowledge | Konten terstruktur yang menjadi sumber RAG |
+| Chunk | Potongan knowledge yang di-embed dan dicari melalui vector search |
+| Grounded Answer | Jawaban yang dibangun dari context yang ditemukan pada knowledge base |
+| Fallback | Respons ketika knowledge yang relevan tidak ditemukan atau tidak memenuhi threshold |
+| BYOK | Bring Your Own Key; customer menyediakan credential LLM sendiri |
+| Orchestration | Proses routing dan koordinasi antara retrieval, function, dan LLM |
+| TenantContext | Context otorisasi backend yang mengikat request ke organization/project |
+| Runtime Event | Pesan terstruktur antara backend dan SDK |
+| Golden Path | Skenario utama yang wajib berjalan end-to-end |
+| ADR | Architectural Decision Record |
+
+---
+
+# 49. References
+
+## Official / Primary Documentation
+
+1. **Simbelmawa — Panduan PKM 2026**
+   https://simbelmawa.kemdiktisaintek.go.id/portal/unduh/panduan-pkm-2026/
+
+2. **Simbelmawa — Pengumuman Pendanaan PKM 2026**
+   https://simbelmawa.kemdiktisaintek.go.id/portal/pengumuman-pendanaan-program-kreativitas-mahasiswa-pkm-skema-pendanaan-tahun-2026/
+
+3. **Firebase — Cloud Functions: HTTP requests / Express**
+   https://firebase.google.com/docs/functions/http-events
+
+4. **Firebase — Cloud Functions: Runtime versions / Node.js**
+   https://firebase.google.com/docs/functions/manage-functions
+
+5. **Firebase — Cloud Firestore Vector Search**
+   https://firebase.google.com/docs/firestore/vector-search
+
+6. **Firebase — Firestore Data Model**
+   https://firebase.google.com/docs/firestore/data-model
+
+7. **Firebase — Firestore Security Rules**
+   https://firebase.google.com/docs/firestore/security/rules-structure
+
+8. **Flutter — Developing packages & plugins**
+   https://docs.flutter.dev/packages-and-plugins/developing-packages
+
+9. **Flutter — Using packages**
+   https://docs.flutter.dev/packages-and-plugins/using-packages
+
+10. **n8n — Documentation / Workflows / AI**
+    https://docs.n8n.io/
+
+11. **n8n — Security Audit**
+    https://docs.n8n.io/hosting/securing/security-audit/
+
+> Reference policy: gunakan sumber primer di atas untuk keputusan teknis. Blog, video, atau forum komunitas boleh dipakai untuk troubleshooting, tetapi tidak menjadi sumber utama architectural decision tanpa verifikasi terhadap dokumentasi resmi.
+
+---
+
+# 50. Final Document State
+
+**SADD Version:** 0.3
+
+**Current baseline:** Area 1–4 defined.
+
+**Next work:** implementation backlog + ADR creation + proposal drafting.
+
+**Critical rule:** jangan memulai “feature development” besar sebelum `Open Technical Decisions` pada Area 3 dan `Technical Decision Register` Area 4 menghasilkan keputusan final dari tim.
+
+**Document owner:** Team Leader / System Architect
+
+**Review cadence:** minimal sekali setiap akhir sprint atau setiap ada perubahan pada API, Firestore schema, runtime protocol, security boundary, atau public SDK API.
+
+---
+
+**End of INFRIA-SADD-001 v0.3**
