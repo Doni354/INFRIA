@@ -2,12 +2,12 @@
 
 **Document ID:** INFRIA-SADD-001  
 **Version:** 0.3  
-**Status:** Baseline / Architecture + Execution Plan — Area 1–4  
+**Status:** Baseline / Architecture + Execution Plan — Area 1–4 (Updated for Console Prototype)  
 **Scope:** Area 1 — Arsitektur Data Flow & Golden Path; Area 2 — Spesifikasi API & Struktur Database; Area 3 — Web Console, Flutter SDK, Function Callback & MVP Acceptance Criteria; Area 4 — Strategi Eksekusi, Timeline, Pembagian Tugas & Technical Decisions  
 **Produk:** INFRIA — AI Infrastructure for Mobile Applications  
 **Primary Mobile Target:** Flutter  
-**Web Console:** Next.js + Vercel  
-**Core Engine:** Firebase Cloud Functions + Node.js/Express  
+**Web Console:** Next.js + Vercel (frontend / control plane)  
+**Core Engine:** Firebase Cloud Functions + Node.js/Express (backend / API)  
 **Database:** Firebase Firestore  
 **AI Orchestration:** n8n  
 **LLM Strategy:** Bring Your Own Key (BYOK)
@@ -180,6 +180,35 @@ flowchart TB
 
 ---
 
+# 2.1. Deployment Boundary — Web Console vs Backend
+
+Web Console dan Backend merupakan **satu product boundary**, tetapi bukan satu deployment target.
+
+```text
+INFRIA Console Repository
+│
+├── Next.js Web Console
+│       └── Deploy → Vercel
+│
+└── Firebase Functions
+        └── Deploy → Firebase
+                ├── API
+                ├── Auth integration
+                └── Firestore access
+```
+
+Alasan:
+
+- Next.js digunakan sebagai full-stack frontend application yang nyaman dikembangkan dan dideploy langsung ke Vercel;
+- Firebase Functions tetap menjadi backend trust boundary dan API gateway;
+- Firestore tetap menjadi data layer;
+- repository dapat tetap berbentuk monorepo sehingga developer dapat menangani Console + Backend sebagai satu project;
+- Firebase Hosting **bukan** target deployment Web Console untuk baseline ini.
+
+> **LOCKED:** Next.js Web Console di-deploy ke Vercel. Firebase Hosting tidak digunakan sebagai hosting utama Web Console pada baseline prototype.
+
+---
+
 # 3. Area 1 — Developer Experience Golden Path
 
 ## 3.1. Goal
@@ -220,22 +249,24 @@ InfriaChat(
 
 ## 4.1. Project Creation
 
-Developer/Admin:
+Developer:
 
 ```text
-INFRIA Console
+Google Login
     ↓
-Create Organization
+Personal Workspace
     ↓
 Create Project
     ↓
-Generate Public Project Key
+Generate Project ID + Public Project Key
 ```
+
+Pada prototype, setiap account memiliki **personal workspace**. Konsep organization/team tetap dapat dikembangkan pada tahap berikutnya, tetapi bukan dependency MVP.
 
 Project minimal memiliki:
 
 - projectId;
-- organizationId;
+- workspaceId;
 - project name;
 - platform;
 - status;
@@ -528,55 +559,56 @@ function_result
 ## 8.1. Hierarchy
 
 ```text
-organizations/{organizationId}
+users/{uid}
     │
-    ├── members/{userId}
-    │
-    └── projects/{projectId}
+    └── workspaces/{workspaceId}
             │
-            ├── knowledge/{knowledgeId}
-            │       └── chunks/{chunkId}
-            │
-            ├── functions/{functionId}
-            ├── apiKeys/{keyId}
-            ├── conversations/{conversationId}
-            │       └── messages/{messageId}
-            │
-            ├── analytics/{eventId}
-            │
-            ├── config/{configId}
-            │
-            └── versions/{versionId}
+            └── projects/{projectId}
+                    │
+                    ├── knowledge/{knowledgeId}
+                    │       └── chunks/{chunkId}
+                    │
+                    ├── functions/{functionId}
+                    ├── apiKeys/{keyId}
+                    ├── conversations/{conversationId}
+                    │       └── messages/{messageId}
+                    │
+                    ├── analytics/{eventId}
+                    │
+                    ├── config/{configId}
+                    │
+                    └── versions/{versionId}
 ```
 
-## 8.2. Organization
+## 8.2. Personal Workspace
 
 Path:
 
 ```text
-/organizations/{organizationId}
+/users/{uid}/workspaces/{workspaceId}
 ```
 
 Schema:
 
 ```json
 {
-  "name": "Demo Store",
-  "slug": "demo-store",
+  "name": "Doni's Workspace",
+  "type": "personal",
   "ownerId": "uid_123",
-  "plan": "development",
   "status": "active",
   "createdAt": "timestamp",
   "updatedAt": "timestamp"
 }
 ```
 
-## 8.3. Organization Member
+Pada MVP, `type=personal` dan satu user memiliki satu workspace utama.
+
+## 8.3. Workspace Member (Future Extension)
 
 Path:
 
 ```text
-/organizations/{organizationId}/members/{userId}
+/users/{uid}/workspaces/{workspaceId}/members/{userId}
 ```
 
 Schema:
@@ -605,7 +637,7 @@ viewer
 Path:
 
 ```text
-/organizations/{organizationId}/projects/{projectId}
+/users/{uid}/workspaces/{workspaceId}/projects/{projectId}
 ```
 
 Schema:
@@ -1022,6 +1054,28 @@ Response:
 
 ---
 
+# 17.5. Developer Authentication — Google Login
+
+Google Sign-In menjadi authentication method utama untuk prototype Web Console.
+
+Golden path:
+
+```text
+Developer
+   ↓
+Google Sign-In
+   ↓
+Firebase Authentication
+   ↓
+Firebase UID
+   ↓
+Resolve Personal Workspace
+   ↓
+Dashboard
+```
+
+Firebase Authentication menjadi identity provider, sedangkan ownership dan authorization terhadap project diverifikasi oleh backend.
+
 # 18. Authentication & Authorization Boundaries
 
 ## 18.1. Web Console
@@ -1037,7 +1091,7 @@ Firebase Functions
    ↓
 Resolve UID
    ↓
-Organization Membership
+Workspace Ownership / Membership
    ↓
 Project Authorization
 ```
@@ -1066,7 +1120,7 @@ Backend harus membentuk context seperti:
 
 ```typescript
 interface TenantContext {
-  organizationId: string;
+  workspaceId: string;
   projectId: string;
   apiKeyId: string;
 }
@@ -1189,6 +1243,8 @@ n8n
 | ADR-007 | Semua runtime operation scoped by project/tenant | LOCKED | Mencegah cross-tenant access |
 | ADR-008 | Public API version menggunakan `/v1` | LOCKED | Menyiapkan backward compatibility |
 | ADR-009 | Customer Service adalah reference implementation, bukan batas produk | LOCKED | Menjaga platform positioning |
+| ADR-011 | Next.js Console deploy ke Vercel, Backend deploy ke Firebase Functions | LOCKED | Memisahkan web delivery dari backend trust boundary |
+| ADR-012 | Google Login + personal workspace menjadi onboarding MVP | LOCKED | Developer experience sederhana dan cocok untuk prototype |
 | ADR-010 | MVP knowledge input berbasis structured text; PDF bukan dependency utama | LOCKED | Mengutamakan kualitas core RAG dalam timeline 3 bulan |
 
 ---
@@ -1342,10 +1398,11 @@ INFRIA Console
 │       ├── Knowledge
 │       ├── Functions
 │       ├── AI Configuration
-│       ├── SDK / Credentials
-│       └── Analytics
+│       ├── SDK / API Keys
+│       └── Analytics / Activity
 │
-└── Account / Organization
+└── Account
+    └── Personal Workspace
 ```
 
 ### 9.2.1. Dashboard
@@ -2774,7 +2831,7 @@ Pada 2026, luaran wajib PKM-KI mencakup laporan kemajuan, laporan akhir, **produ
 | Fallback | Respons ketika knowledge yang relevan tidak ditemukan atau tidak memenuhi threshold |
 | BYOK | Bring Your Own Key; customer menyediakan credential LLM sendiri |
 | Orchestration | Proses routing dan koordinasi antara retrieval, function, dan LLM |
-| TenantContext | Context otorisasi backend yang mengikat request ke organization/project |
+| TenantContext | Context otorisasi backend yang mengikat request ke workspace/project |
 | Runtime Event | Pesan terstruktur antara backend dan SDK |
 | Golden Path | Skenario utama yang wajib berjalan end-to-end |
 | ADR | Architectural Decision Record |
@@ -2824,11 +2881,11 @@ Pada 2026, luaran wajib PKM-KI mencakup laporan kemajuan, laporan akhir, **produ
 
 # 50. Final Document State
 
-**SADD Version:** 0.3
+**SADD Version:** 0.3.1
 
-**Current baseline:** Area 1–4 defined.
+**Current baseline:** Area 1–4 defined; Console deployment and personal-workspace onboarding updated.
 
-**Next work:** implementation backlog + ADR creation + proposal drafting.
+**Next work:** Web Console prototype implementation + Backend skeleton + ADR creation.
 
 **Critical rule:** jangan memulai “feature development” besar sebelum `Open Technical Decisions` pada Area 3 dan `Technical Decision Register` Area 4 menghasilkan keputusan final dari tim.
 
@@ -2838,4 +2895,4 @@ Pada 2026, luaran wajib PKM-KI mencakup laporan kemajuan, laporan akhir, **produ
 
 ---
 
-**End of INFRIA-SADD-001 v0.3**
+**End of INFRIA-SADD-001 v0.3.1**
