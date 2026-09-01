@@ -1,13 +1,13 @@
 # INFRIA — System Architecture & Detailed Design (SADD)
 
 **Document ID:** INFRIA-SADD-001  
-**Version:** 0.3  
-**Status:** Baseline / Architecture + Execution Plan — Area 1–4 (Updated for Console Prototype)  
+**Version:** 0.4  
+**Status:** LOCKED Baseline / Architecture + Execution Plan — Area 1–4  
 **Scope:** Area 1 — Arsitektur Data Flow & Golden Path; Area 2 — Spesifikasi API & Struktur Database; Area 3 — Web Console, Flutter SDK, Function Callback & MVP Acceptance Criteria; Area 4 — Strategi Eksekusi, Timeline, Pembagian Tugas & Technical Decisions  
 **Produk:** INFRIA — AI Infrastructure for Mobile Applications  
 **Primary Mobile Target:** Flutter  
-**Web Console:** Next.js + Vercel (frontend / control plane)  
-**Core Engine:** Firebase Cloud Functions + Node.js/Express (backend / API)  
+**Web Console:** Next.js + Vercel  
+**Core Engine:** Firebase Cloud Functions + Node.js/Express  
 **Database:** Firebase Firestore  
 **AI Orchestration:** n8n  
 **LLM Strategy:** Bring Your Own Key (BYOK)
@@ -35,6 +35,53 @@ Dokumen ini secara khusus mengunci keputusan untuk:
 8. aturan dasar authorization, tenant isolation, secret handling, dan trust boundary.
 
 > **Status keputusan:** seluruh keputusan yang ditandai **LOCKED** dianggap sebagai baseline development. Perubahan setelah implementasi dimulai harus dicatat sebagai Architectural Decision Record (ADR) agar tidak menimbulkan implementasi yang berbeda antar anggota tim.
+
+## 0.1. Locked Architecture Baseline — v0.4
+
+Keputusan arsitektur berikut menjadi baseline yang wajib diikuti untuk prototype dan implementasi MVP.
+
+```text
+INFRIA Console
+  ├── Next.js → Vercel
+  └── Firestore Client SDK → safe/direct data access
+
+INFRIA Backend
+  └── Firebase Cloud Functions + Node.js/Express
+        ├── privileged operations
+        ├── AI Runtime API
+        ├── knowledge processing / embedding
+        ├── API key operations
+        └── security / policy boundary
+
+AI Runtime
+  Flutter SDK
+      ↓
+  Firebase Functions /v1/runtime/*
+      ↓
+  Tenant + Function Policy
+      ↓
+  n8n
+      ↓
+  LLM
+
+Function Calling
+  LLM → Function Call → Backend Policy → Flutter Callback
+                       ↑                    ↓
+                       └── function-result ┘
+```
+
+### Locked decisions
+
+1. **Web Console menggunakan Next.js dan deploy langsung ke Vercel.** Firebase Hosting bukan target hosting utama Console.
+2. **Backend tetap menggunakan Firebase Cloud Functions + Node.js/Express.**
+3. **Console menggunakan hybrid data access.** Read dan simple CRUD yang aman dapat menggunakan Firestore Client SDK langsung; operation yang privileged, computational, secret-related, atau membutuhkan processing wajib melalui Functions.
+4. **Flutter SDK tidak pernah mengakses n8n atau provider LLM secara langsung.** Semua runtime AI melewati INFRIA Backend.
+5. **n8n adalah orchestration layer, bukan authorization authority.**
+6. **Function Calling menggunakan multi-step protocol** `chat → function_call → function-result → final response`; backend tidak menahan HTTP request sambil menunggu callback Flutter.
+7. **Public project key adalah client credential yang project-scoped, bukan LLM secret.**
+8. **LLM/BYOK secret tetap server-side.**
+9. **Firestore Security Rules menjadi boundary untuk direct Console access; Backend authorization tetap wajib karena Admin SDK melewati Security Rules.**
+10. **MVP meminimalkan invocation Functions tanpa mengorbankan security atau correctness.**
 
 ---
 
@@ -157,56 +204,47 @@ Public runtime contract menggunakan prefix `/v1` agar perubahan protocol di masa
 
 ```mermaid
 flowchart TB
-    DEV[Developer] -->|flutter pub add| SDK[INFRIA Flutter SDK]
-    WEB[INFRIA Web Console\nNext.js / Vercel] -->|HTTPS| API[Firebase Cloud Functions\nNode.js / Express]
-    SDK -->|HTTPS / JSON| API
+    WEB[INFRIA Web Console
+Next.js / Vercel] -->|Firebase Auth| AUTH[Firebase Authentication]
+    WEB -->|Direct Read / Safe CRUD| FS[(Cloud Firestore)]
+    WEB -->|Privileged / Processing Ops| API[Firebase Cloud Functions
+Node.js / Express]
+    API --> FS
 
-    API --> AUTH[Auth / API Key Validation]
-    AUTH --> TENANT[Tenant Resolver & Authorization]
-    TENANT --> ORCH[AI Orchestrator Gateway]
-
-    ORCH -->|Normalized Orchestration Payload| N8N[n8n AI Orchestration]
-    N8N -->|Metadata / Knowledge Query| FS[(Firestore)]
-    N8N -->|LLM Request| LLM[LLM Provider\nBYOK]
-    N8N -->|Function Execution Request| POLICY[Backend Function Policy]
+    SDK[INFRIA Flutter SDK] -->|HTTPS / JSON| API
+    API --> AUTHZ[Credential + Tenant + Policy Validation]
+    AUTHZ --> ORCH[AI Orchestrator Gateway]
+    ORCH -->|Normalized Payload| N8N[n8n]
+    N8N -->|Retrieve / Metadata| FS
+    N8N --> LLM[LLM Provider]
+    N8N -->|Function Call| POLICY[Backend Function Policy]
     POLICY --> SDK
-    SDK --> CALLBACK[Local Flutter Callback]
-    CALLBACK --> RESULT[Function Result]
-    RESULT --> API
+    SDK -->|Local Callback| APP[Developer App Logic]
+    APP --> SDK
+    SDK -->|function-result| API
     API --> N8N
     N8N --> API
     API --> SDK
 ```
 
----
-
-# 2.1. Deployment Boundary — Web Console vs Backend
-
-Web Console dan Backend merupakan **satu product boundary**, tetapi bukan satu deployment target.
+**Arsitektur data access Console bersifat hybrid.** Tidak semua operasi frontend dipaksa melalui Cloud Functions.
 
 ```text
-INFRIA Console Repository
-│
-├── Next.js Web Console
-│       └── Deploy → Vercel
+Console
+├── Direct Firestore
+│   ├── GET/list project
+│   ├── GET/list knowledge
+│   ├── GET/list functions
+│   ├── GET AI config
+│   └── Safe metadata CRUD
 │
 └── Firebase Functions
-        └── Deploy → Firebase
-                ├── API
-                ├── Auth integration
-                └── Firestore access
+    ├── Generate / rotate / revoke API key
+    ├── Knowledge processing / embedding / reindex
+    ├── BYOK validation / secret operations
+    ├── AI Playground / inference
+    └── All protected runtime operations
 ```
-
-Alasan:
-
-- Next.js digunakan sebagai full-stack frontend application yang nyaman dikembangkan dan dideploy langsung ke Vercel;
-- Firebase Functions tetap menjadi backend trust boundary dan API gateway;
-- Firestore tetap menjadi data layer;
-- repository dapat tetap berbentuk monorepo sehingga developer dapat menangani Console + Backend sebagai satu project;
-- Firebase Hosting **bukan** target deployment Web Console untuk baseline ini.
-
-> **LOCKED:** Next.js Web Console di-deploy ke Vercel. Firebase Hosting tidak digunakan sebagai hosting utama Web Console pada baseline prototype.
-
 ---
 
 # 3. Area 1 — Developer Experience Golden Path
@@ -258,10 +296,8 @@ Personal Workspace
     ↓
 Create Project
     ↓
-Generate Project ID + Public Project Key
+Generate Public Project Key
 ```
-
-Pada prototype, setiap account memiliki **personal workspace**. Konsep organization/team tetap dapat dikembangkan pada tahap berikutnya, tetapi bukan dependency MVP.
 
 Project minimal memiliki:
 
@@ -559,28 +595,28 @@ function_result
 ## 8.1. Hierarchy
 
 ```text
-users/{uid}
+users/{uid}/workspaces/{workspaceId}
     │
-    └── workspaces/{workspaceId}
+    ├── members/{userId}
+    │
+    └── projects/{projectId}
             │
-            └── projects/{projectId}
-                    │
-                    ├── knowledge/{knowledgeId}
-                    │       └── chunks/{chunkId}
-                    │
-                    ├── functions/{functionId}
-                    ├── apiKeys/{keyId}
-                    ├── conversations/{conversationId}
-                    │       └── messages/{messageId}
-                    │
-                    ├── analytics/{eventId}
-                    │
-                    ├── config/{configId}
-                    │
-                    └── versions/{versionId}
+            ├── knowledge/{knowledgeId}
+            │       └── chunks/{chunkId}
+            │
+            ├── functions/{functionId}
+            ├── apiKeys/{keyId}
+            ├── conversations/{conversationId}
+            │       └── messages/{messageId}
+            │
+            ├── analytics/{eventId}
+            │
+            ├── config/{configId}
+            │
+            └── versions/{versionId}
 ```
 
-## 8.2. Personal Workspace
+## 8.2. Workspace
 
 Path:
 
@@ -592,18 +628,17 @@ Schema:
 
 ```json
 {
-  "name": "Doni's Workspace",
-  "type": "personal",
+  "name": "Demo Store",
+  "slug": "demo-store",
   "ownerId": "uid_123",
+  "plan": "development",
   "status": "active",
   "createdAt": "timestamp",
   "updatedAt": "timestamp"
 }
 ```
 
-Pada MVP, `type=personal` dan satu user memiliki satu workspace utama.
-
-## 8.3. Workspace Member (Future Extension)
+## 8.3. Workspace Member
 
 Path:
 
@@ -1054,28 +1089,6 @@ Response:
 
 ---
 
-# 17.5. Developer Authentication — Google Login
-
-Google Sign-In menjadi authentication method utama untuk prototype Web Console.
-
-Golden path:
-
-```text
-Developer
-   ↓
-Google Sign-In
-   ↓
-Firebase Authentication
-   ↓
-Firebase UID
-   ↓
-Resolve Personal Workspace
-   ↓
-Dashboard
-```
-
-Firebase Authentication menjadi identity provider, sedangkan ownership dan authorization terhadap project diverifikasi oleh backend.
-
 # 18. Authentication & Authorization Boundaries
 
 ## 18.1. Web Console
@@ -1091,7 +1104,7 @@ Firebase Functions
    ↓
 Resolve UID
    ↓
-Workspace Ownership / Membership
+Personal Workspace Ownership / Membership
    ↓
 Project Authorization
 ```
@@ -1243,9 +1256,13 @@ n8n
 | ADR-007 | Semua runtime operation scoped by project/tenant | LOCKED | Mencegah cross-tenant access |
 | ADR-008 | Public API version menggunakan `/v1` | LOCKED | Menyiapkan backward compatibility |
 | ADR-009 | Customer Service adalah reference implementation, bukan batas produk | LOCKED | Menjaga platform positioning |
-| ADR-011 | Next.js Console deploy ke Vercel, Backend deploy ke Firebase Functions | LOCKED | Memisahkan web delivery dari backend trust boundary |
-| ADR-012 | Google Login + personal workspace menjadi onboarding MVP | LOCKED | Developer experience sederhana dan cocok untuk prototype |
 | ADR-010 | MVP knowledge input berbasis structured text; PDF bukan dependency utama | LOCKED | Mengutamakan kualitas core RAG dalam timeline 3 bulan |
+| ADR-011 | Web Console Next.js deploy langsung ke Vercel | LOCKED | Native Next.js deployment dan pemisahan web delivery dari backend |
+| ADR-012 | Console memakai hybrid access: direct Firestore untuk safe/read/simple CRUD; Functions untuk privileged/processing | LOCKED | Mengurangi invocation Functions tanpa melemahkan security boundary |
+| ADR-013 | Firebase Functions menjadi satu-satunya gateway runtime AI | LOCKED | Backend tetap trust boundary dan SDK tidak expose n8n/LLM |
+| ADR-014 | Function Calling menggunakan multi-step `chat → function_call → function-result → final` | LOCKED | Tidak menahan request serverless sambil menunggu device callback |
+| ADR-015 | MVP onboarding menggunakan Google Login + personal workspace | LOCKED | Onboarding sederhana; organization/team dapat ditambahkan kemudian |
+| ADR-016 | Public Project Key adalah client credential, bukan LLM secret | LOCKED | Aman ditempatkan di Flutter; secret tetap server-side |
 
 ---
 
@@ -1398,11 +1415,10 @@ INFRIA Console
 │       ├── Knowledge
 │       ├── Functions
 │       ├── AI Configuration
-│       ├── SDK / API Keys
-│       └── Analytics / Activity
+│       ├── SDK / Credentials
+│       └── Analytics
 │
-└── Account
-    └── Personal Workspace
+└── Account / Personal Workspace
 ```
 
 ### 9.2.1. Dashboard
@@ -2218,6 +2234,38 @@ Area 1–3 telah mendefinisikan **apa yang dibangun** dan **bagaimana kontrak an
 
 ---
 
+# 43.1. Locked Console Data Access Strategy
+
+Web Console menggunakan **hybrid data access**. Direct Firestore access digunakan ketika operasi aman dilakukan dari client dan dapat dibatasi sepenuhnya dengan Firestore Security Rules. Firebase Functions digunakan hanya ketika terdapat kebutuhan trusted server-side execution, privileged authorization, secret handling, external integration, atau compute/processing.
+
+### Direct Firestore — default for safe operations
+
+```text
+GET/list projects
+GET/list knowledge
+GET/list functions
+GET AI configuration
+GET API-key metadata
+simple metadata CRUD yang dapat diamankan oleh Rules
+```
+
+### Firebase Functions — required for privileged/processing operations
+
+```text
+Generate / rotate / revoke API key
+Knowledge publish / embedding / reindex
+BYOK validation and secret operations
+AI Playground / inference
+POST /v1/runtime/chat
+POST /v1/runtime/function-result
+External calls to n8n / LLM provider
+Policy validation that must not be trusted to client
+```
+
+> **LOCKED:** Tidak boleh membuat API endpoint hanya untuk mem-proxy read Firestore yang sudah dapat diamankan secara langsung. Tujuan penggunaan Functions adalah trusted execution, bukan sekadar proxy.
+
+---
+
 # 44. Area 4 — Execution Strategy & Team Responsibilities
 
 Area 4 menerjemahkan baseline arsitektur menjadi rencana kerja yang dapat dilaksanakan dalam target **12 minggu / ±3 bulan**. Prinsip utama: jangan mengerjakan semua modul secara paralel. Tim harus bergerak berdasarkan dependency sehingga **contract dan golden path dibangun lebih dahulu, lalu diproductize, kemudian divalidasi**.
@@ -2472,23 +2520,23 @@ Legend: **A** = Accountable, **R** = Responsible, **C** = Consulted, **I** = Inf
 
 ## 44.5. Technical Decision Register
 
-Bagian ini wajib diisi sebelum coding terhadap keputusan yang mempengaruhi banyak modul. Rekomendasi di bawah adalah **saran teknis**, bukan keputusan final otomatis.
+Bagian ini merupakan **decision register baseline**. Item `LOCKED` wajib diikuti saat implementasi. Item `OPEN` belum boleh diasumsikan tanpa keputusan baru.
 
 | Decision | Recommendation | Why | Trade-off / Alternative | Status | Decision Owner |
 |---|---|---|---|---|---|
 | Node runtime | **Node.js 22** | Runtime Firebase yang sedang didukung; menghindari Node 18 deprecated | Node 20 masih supported | RECOMMENDED | TL/BE |
-| API runtime | **HTTP JSON + `/v1`** | SDK/public API lebih portable dan versioned | Callable Functions lebih Firebase-native | LOCKED/REVIEW | TL/BE |
+| API runtime | **HTTP JSON + `/v1`** | SDK/public API lebih portable dan versioned | Callable Functions lebih Firebase-native | LOCKED | TL/BE |
 | Vector store | **Firestore Vector Search** | Mengurangi service count dan cocok untuk MVP | External DB bisa lebih fleksibel pada skala besar | LOCKED for MVP | TL/BE |
 | Embedding provider | **Tentukan 1 provider** | Satu model membuat benchmark reproducible | Multi-provider menambah matrix test | OPEN | TL/BE + AI |
 | LLM provider | **1 reference provider** | Mengontrol scope demo | Multi-provider lebih menarik tetapi lebih kompleks | OPEN | TL/BE |
 | Runtime streaming | **Mulai single JSON; streaming setelah correctness** | Lebih mudah distabilkan | SSE/WebSocket memberi UX lebih baik | RECOMMENDED | TL/BE + Flutter |
-| Auth mobile | **Project public key + backend validation** | Simple untuk SDK demo; secret tetap server-side | OAuth/device identity lebih kuat tetapi lebih berat | RECOMMENDED | TL/BE |
+| Auth mobile | **Project public key + backend validation** | Simple untuk SDK demo; secret tetap server-side | OAuth/device identity lebih kuat tetapi lebih berat | LOCKED | TL/BE |
 | App Check | **Aktifkan setelah core runtime stabil** | Tambahan abuse protection | Wajib sejak awal menambah setup | RECOMMENDED | TL/BE |
 | BYOK secret storage | **Secret Manager / encrypted secret store** | Firestore tidak ideal sebagai plaintext secret store | Encrypted Firestore field dapat menjadi fallback dengan threat model | OPEN | TL/BE |
 | Function idempotency | **requestId + server-side pending/processed state** | Prevent duplicate local action | Stateless callback lebih sederhana tapi retry risk | RECOMMENDED | TL/BE |
 | n8n placement | **Internal orchestration only** | Mobile tidak langsung exposed | Public n8n webhook lebih sederhana tetapi memperlebar attack surface | LOCKED | TL/BE |
 | Knowledge input | **Structured text first** | Fokus pada RAG correctness | PDF/OCR dapat ditambahkan setelah core stabil | LOCKED for MVP | Product |
-| Web auth | **Firebase Auth** | Native fit dengan Firebase backend | Auth.js/other IDP menambah moving parts | RECOMMENDED | TL/BE |
+| Web auth | **Firebase Auth + Google Login** | Native fit dengan Firebase backend dan onboarding sederhana | Auth.js/other IDP menambah moving parts | LOCKED | TL/BE |
 
 ### Recommendation highlight
 
@@ -2560,6 +2608,48 @@ RC hanya boleh dibuat jika:
 - External developer onboarding pass.
 - Demo golden path pass.
 - Evaluation report tersedia.
+
+---
+
+# 44.7. Runtime Function Calling State Machine
+
+Function Calling pada MVP menggunakan state machine berikut:
+
+```text
+CHAT_RECEIVED
+      ↓
+AI_PROCESSING
+      ├── message → COMPLETED
+      │
+      └── function_call
+             ↓
+      FUNCTION_DISPATCHED
+             ↓
+      WAITING_CLIENT_RESULT
+             ↓
+      FUNCTION_RESULT_RECEIVED
+             ↓
+      AI_RESUMING
+       ├── message → COMPLETED
+       ├── function_call → FUNCTION_DISPATCHED
+       └── error → FAILED
+```
+
+Backend **tidak** mempertahankan satu HTTP request tetap terbuka sambil menunggu Flutter menjalankan callback. `requestId` menjadi correlation identifier untuk seluruh langkah.
+
+Minimal server-side state:
+
+```text
+requestId
+projectId
+functionCallId
+status
+createdAt
+expiresAt
+processedAt
+```
+
+Result yang datang ulang harus bersifat idempotent berdasarkan `functionCallId` / `requestId`.
 
 ---
 
@@ -2823,7 +2913,7 @@ Pada 2026, luaran wajib PKM-KI mencakup laporan kemajuan, laporan akhir, **produ
 | RAG | Retrieval-Augmented Generation |
 | Function Calling | Mekanisme model menghasilkan structured request untuk menjalankan function |
 | Function Callback | Function lokal pada aplikasi Flutter yang dijalankan SDK setelah menerima event yang valid |
-| Tenant | Organization/project boundary yang memiliki data dan konfigurasi terisolasi |
+| Tenant | Workspace/project boundary yang memiliki data dan konfigurasi terisolasi |
 | Project | Unit deployment/configuration INFRIA yang terhubung ke satu aplikasi client |
 | Knowledge | Konten terstruktur yang menjadi sumber RAG |
 | Chunk | Potongan knowledge yang di-embed dan dicari melalui vector search |
@@ -2881,11 +2971,11 @@ Pada 2026, luaran wajib PKM-KI mencakup laporan kemajuan, laporan akhir, **produ
 
 # 50. Final Document State
 
-**SADD Version:** 0.3.1
+**SADD Version:** 0.4
 
-**Current baseline:** Area 1–4 defined; Console deployment and personal-workspace onboarding updated.
+**Current baseline:** Area 1–4 defined; v0.4 architecture decisions locked for Console deployment, hybrid access, and runtime function-calling protocol.
 
-**Next work:** Web Console prototype implementation + Backend skeleton + ADR creation.
+**Next work:** implementation backlog + ADR creation + proposal drafting.
 
 **Critical rule:** jangan memulai “feature development” besar sebelum `Open Technical Decisions` pada Area 3 dan `Technical Decision Register` Area 4 menghasilkan keputusan final dari tim.
 
@@ -2895,4 +2985,4 @@ Pada 2026, luaran wajib PKM-KI mencakup laporan kemajuan, laporan akhir, **produ
 
 ---
 
-**End of INFRIA-SADD-001 v0.3.1**
+**End of INFRIA-SADD-001 v0.4**
